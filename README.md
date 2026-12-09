@@ -14,6 +14,12 @@ The importer takes the base resolution from the JSON (or from an explicit
 `resolution=(w, h)` kwarg); if neither is available it raises a clear error
 rather than silently Y-flipping with the wrong height.
 
+**Pixel alignment.** The JSON names pixel *centres* (pixel `i` is centred on
+`x = i`); Nuke's Roto space puts pixel *corners* on integers. Since 0.5.3 a
+JSON point `(x, y)` lands on Nuke's `(x + 0.5, H - y - 0.5)`, so the shapes sit
+on the matte. 0.5.2 and earlier drew every shape half a pixel left and half a
+pixel up: re-import, or key the Roto root layer's translate at `(0.5, -0.5)`.
+
 ## Install
 
 ```bash

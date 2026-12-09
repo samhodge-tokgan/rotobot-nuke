@@ -202,8 +202,9 @@ def _parts(node):
 
 def _assert_recomposes(doc, node, curve_type):
     """Every on-curve point (and Bezier handle) Nuke would draw lands on the
-    JSON's plate position, Y-flipped. Nuke evaluates the curve in the
-    layer's space and maps it through the cascade."""
+    JSON's plate position, Y-flipped and moved from the JSON's pixel centre to
+    Nuke's pixel corners: (x + 0.5, H - y - 0.5). Nuke evaluates the curve in
+    the layer's space and maps it through the cascade."""
     H = doc.resolution[1]
     worst = 0.0
     checked = 0
@@ -230,7 +231,7 @@ def _assert_recomposes(doc, node, curve_type):
                     ]
                 for (lx, ly), (jx, jy) in targets:
                     gx, gy = _compose(camera, pelvis, part, frame, lx, ly)
-                    worst = max(worst, math.hypot(gx - jx, gy - (H - jy)))
+                    worst = max(worst, math.hypot(gx - (jx + 0.5), gy - (H - jy - 0.5)))
                     checked += 1
     assert checked
     assert worst < ROUND_TRIP_TOLERANCE_PX, worst

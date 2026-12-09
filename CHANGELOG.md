@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.3] — 2026-12-09
+
+### Fixed
+- **Shapes sit on the matte, not half a pixel up and left of it.** The JSON
+  names pixel *centres* (pixel `i` is centred on `x = i`, as the matte reads
+  it); Nuke's Roto space puts pixel *corners* on integers. Every import drew
+  each shape 0.5 px left and 0.5 px up, measured through Nuke 16.0v8's own
+  alpha renders, in both curve types and both build modes. A JSON point
+  `(x, y)` now lands on `(x + 0.5, H - y - 0.5)`: the whole document moves
+  onto pixel corners before the build (`importer.to_pixel_corners`), with each
+  camera homography conjugated, so a hierarchical import stays exact when its
+  camera layer is disabled. Re-measured: within 0.003 px. The historical
+  `(+1, -1)` root translation removed in 0.4.1 was this correction, doubled.
+  **Existing imports:** re-import, or key the Roto root layer's translate at
+  `(0.5, -0.5)`. Curves cached by an earlier version are rebuilt.
+
 ## [0.5.2] — 2026-11-10
 
 ### Fixed

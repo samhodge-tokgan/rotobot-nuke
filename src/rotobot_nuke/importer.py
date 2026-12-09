@@ -44,6 +44,68 @@ FINGER_ORDER = ("A_thumb", "B_index", "C_middle", "D_ring", "E_pinky")
 
 
 # ---------------------------------------------------------------------------
+# Pixel convention.
+#
+# The JSON is in plate pixels, Y down, with pixel CENTRES on integers: pixel
+# i is centred on x = i, as the Rotobot matte reads it. Nuke's Roto space is
+# Y up with pixel CORNERS on integers: pixel i spans [i, i + 1]. So a JSON
+# point (x, y) belongs at Nuke's (x + 0.5, H - y - 0.5). Measured through
+# Nuke 16.0v8's own alpha renders (Rotobot-Next #587, 2026-12-09): without
+# the half pixel every shape drew 0.5 px left of and 0.5 px above the matte
+# (0.5.2 and earlier), in both curve types and both build modes; with it,
+# within 0.003 px. (The historical (+1, -1) root translation was this
+# correction, doubled.)
+
+PIXEL_CENTRE = 0.5
+
+
+def to_pixel_corners(doc: LozengeDoc) -> LozengeDoc:
+    """A copy of ``doc`` moved from the JSON's pixel centres onto Nuke's pixel
+    corners (still Y down): every knot, handle and bone end + PIXEL_CENTRE,
+    every pelvis too, and each camera homography conjugated,
+    ``H' = T(c) . H . T(-c)``, so it maps corner coordinates to corner
+    coordinates. The builders' Y flip ``(x, H - y)`` then lands each point on
+    ``(x + 0.5, H - y - 0.5)``, and in a hierarchical import every layer is
+    exact in Nuke's space -- disabling the camera layer to stabilise leaves
+    the shapes on the stabilised plate's pixels, not half a pixel off.
+    """
+    c = PIXEL_CENTRE
+
+    def pt(p):
+        return dataclasses.replace(
+            p, x=p.x + c, y=p.y + c, left_x=p.left_x + c, left_y=p.left_y + c,
+            right_x=p.right_x + c, right_y=p.right_y + c)
+
+    objects = {}
+    for key, obj in doc.objects.items():
+        frames = {}
+        for f, fr in obj.frames.items():
+            bone = None if fr.bone is None else tuple((x + c, y + c) for x, y in fr.bone)
+            frames[f] = dataclasses.replace(fr, points=[pt(p) for p in fr.points], bone=bone)
+        objects[key] = dataclasses.replace(obj, frames=frames)
+
+    def mul(a, b):
+        return tuple(sum(a[r * 3 + k] * b[k * 3 + q] for k in range(3))
+                     for r in range(3) for q in range(3))
+
+    t_plus = (1.0, 0.0, c, 0.0, 1.0, c, 0.0, 0.0, 1.0)
+    t_minus = (1.0, 0.0, -c, 0.0, 1.0, -c, 0.0, 0.0, 1.0)
+    camera = doc.camera
+    if camera:
+        camera = {f: (cf if cf.H2d is None else
+                      dataclasses.replace(cf, H2d=mul(mul(t_plus, cf.H2d), t_minus)))
+                  for f, cf in camera.items()}
+    persons = doc.persons
+    if persons:
+        # (0, 0) is the reader's "both hips missing" marker, not a position.
+        persons = {f: {pid: (pf if pf.pelvis_px == (0.0, 0.0) else dataclasses.replace(
+                             pf, pelvis_px=(pf.pelvis_px[0] + c, pf.pelvis_px[1] + c)))
+                       for pid, pf in by_pid.items()}
+                   for f, by_pid in persons.items()}
+    return dataclasses.replace(doc, objects=objects, camera=camera, persons=persons)
+
+
+# ---------------------------------------------------------------------------
 # Shared layer / name helpers.
 
 def _get_or_create_layer(parent, curves, name):
@@ -156,9 +218,8 @@ def _build_roto_legacy(doc: LozengeDoc, roto_name: str, curve_type: str):
     curves = roto["curves"]
     root = curves.rootLayer
 
-    # No root offset: a historical (+1, -1) px translation was keyed here. Measured through Nuke 16's own
-    # evaluation against the source matte (Rotobot-Next, 5362065, 2026-10-17) it put every shape ~1.4 px
-    # off. The JSON is in plate pixels already.
+    # No root offset: build_roto has already moved the doc onto Nuke's pixel corners (to_pixel_corners).
+    # A historical (+1, -1) px root translation keyed here was that correction, doubled.
 
     for obj_name, obj in doc.objects.items():
         person, region, side, part = _parse_object_name(obj_name)
@@ -593,6 +654,9 @@ def build_roto(
     if set_project_fps:
         nuke.root()["fps"].setValue(doc.fps)
 
+    # JSON pixel centres -> Nuke pixel corners, before any build path (see PIXEL_CENTRE).
+    doc = to_pixel_corners(doc)
+
     # Cache fast-path. When the cached curves-text exists for this
     # (path, mtime, build-params) tuple, create an empty Roto and
     # install the whole thing with one ``fromScript()`` call.
@@ -605,8 +669,9 @@ def build_roto(
             mode=mode,
             # "@cp2": control points through the shape + no root offset (2026-10-17); "h2": the
             # hierarchy is built on hierarchy.decompose (2026-10-29); "v2": hidden on frames a
-            # part is missing from (2026-10-30). Older cached curves must not be reused
-            curve_type=curve_type + ("@cp2h2" if mode == "hierarchical" else "@cp2") + "v2",
+            # part is missing from (2026-10-30); "px": on Nuke's pixel corners, +0.5 px (0.5.3). Older
+            # cached curves must not be reused
+            curve_type=curve_type + ("@cp2h2" if mode == "hierarchical" else "@cp2") + "v2px",
             undersample_tolerance=undersample_tolerance,
             # Keys are baked onto plate frame numbers, so a different
             # frame_start must never reuse them.

@@ -118,7 +118,8 @@ class TestControlPointsAndKeyframes:
         self, fake_nuke, fixtures_dir
     ):
         """Y should flip against doc.resolution[1] (1080), not Nuke project
-        format. First point in v2_small is (100, 200) → (100, 880)."""
+        format, after the half pixel from the JSON's pixel centres to Nuke's
+        pixel corners. First point in v2_small is (100, 200) → (100.5, 879.5)."""
         # Bezier mode writes the points as given (bspline mode writes control points -- see below).
         doc = load_json(fixtures_dir / "v2_small.json")
         build_roto(doc, curve_type="bezier")
@@ -127,8 +128,8 @@ class TestControlPointsAndKeyframes:
         assert H == 1080
 
         first = shape.points[0]
-        assert first.initial == (100.0, H - 200.0)
-        assert first.initial == (100.0, 880.0)
+        assert first.initial == (100.0 + 0.5, H - 200.0 - 0.5)
+        assert first.initial == (100.5, 879.5)
 
     def test_y_flip_uses_override_resolution_when_supplied(
         self, fake_nuke, fixtures_dir
@@ -136,13 +137,14 @@ class TestControlPointsAndKeyframes:
         doc = load_json(fixtures_dir / "v2_small.json", resolution=(1920, 2160))
         build_roto(doc, curve_type="bezier")
         shape = next(_collect_shapes(fake_nuke.nodes.created[0]["curves"].rootLayer))
-        # First point y=200 → 2160-200=1960 (not 1080-200=880)
-        assert shape.points[0].initial == (100.0, 1960.0)
+        # First point y=200 → 2160-200-0.5=1959.5 (not 1080-200-0.5=879.5)
+        assert shape.points[0].initial == (100.5, 1959.5)
 
     def test_bspline_mode_curve_passes_through_the_points(self, fake_nuke, fixtures_dir):
         """Nuke's bspline is a closed uniform cubic B-spline: the curve at control point i is
         (C[i-1] + 4 C[i] + C[i+1]) / 6. The importer writes control points so that this equals the
-        JSON's (y-flipped) points -- writing the points themselves pulled shapes inside the matte."""
+        JSON's (y-flipped, half-pixel-moved) points -- writing the points themselves pulled shapes inside
+        the matte."""
         doc = load_json(fixtures_dir / "v2_small.json")
         build_roto(doc, curve_type="bspline")
         shape = next(_collect_shapes(fake_nuke.nodes.created[0]["curves"].rootLayer))
@@ -154,7 +156,7 @@ class TestControlPointsAndKeyframes:
         for i, p in enumerate(first.points):
             cx = (C[i - 1][0] + 4 * C[i][0] + C[(i + 1) % n][0]) / 6
             cy = (C[i - 1][1] + 4 * C[i][1] + C[(i + 1) % n][1]) / 6
-            assert abs(cx - p.x) < 1e-6 and abs(cy - (H - p.y)) < 1e-6
+            assert abs(cx - (p.x + 0.5)) < 1e-6 and abs(cy - (H - p.y - 0.5)) < 1e-6
 
     def test_no_root_offset_is_keyed(self, fake_nuke, fixtures_dir):
         """A (+1, -1) px root translation put every shape ~1.4 px off the matte."""
@@ -198,3 +200,61 @@ class TestVisibility:
         shape = next(_collect_shapes(fake_nuke.nodes.created[0]["curves"].rootLayer))
         vis_at_3 = [v for (f, v) in shape.visibility_keys if f == 3]
         assert vis_at_3 == [False]
+
+
+class TestPixelConvention:
+    """The JSON names pixel CENTRES (pixel i is centred on x = i); Nuke's Roto
+    space puts pixel CORNERS on integers, Y up. A JSON point (x, y) is Nuke's
+    (x + 0.5, H - y - 0.5) -- measured through Nuke 16.0v8's own alpha renders
+    (Rotobot-Next #587): without it every shape drew half a pixel left of and
+    above the matte."""
+
+    def _points(self, fake_nuke, doc, curve_type, mode="legacy"):
+        build_roto(doc, curve_type=curve_type, mode=mode)
+        return next(_collect_shapes(fake_nuke.nodes.created[-1]["curves"].rootLayer))
+
+    def test_bezier_knots_and_handles_move_half_a_pixel(self, fake_nuke, fixtures_dir):
+        doc = load_json(fixtures_dir / "v2_small.json")
+        shape = self._points(fake_nuke, doc, "bezier")
+        H = doc.resolution[1]
+        obj = next(iter(doc.objects.values()))
+        f0 = min(obj.frames)
+        for cp, p in zip(shape.points, obj.frames[f0].points):
+            x, y = dict(cp.center.keys)[f0]
+            assert (x, y) == (p.x + 0.5, H - p.y - 0.5)
+            # handles are relative to the knot: the shift cancels
+            assert dict(cp.leftTangent.keys)[f0] == (p.left_x - p.x, p.y - p.left_y)
+
+    def test_the_doc_is_moved_not_mutated(self, fixtures_dir):
+        from rotobot_nuke.importer import to_pixel_corners
+        doc = load_json(fixtures_dir / "v3_small.json")
+        moved = to_pixel_corners(doc)
+        key = next(iter(doc.objects))
+        f = min(doc.objects[key].frames)
+        p, q = doc.objects[key].frames[f].points[0], moved.objects[key].frames[f].points[0]
+        assert (q.x - p.x, q.y - p.y, q.left_x - p.left_x, q.right_y - p.right_y) == (0.5, 0.5, 0.5, 0.5)
+
+    def test_a_camera_homography_is_conjugated(self, fixtures_dir):
+        """H' = T(0.5) H T(-0.5): a corner point maps where the centre point did, plus 0.5."""
+        from rotobot_nuke.hierarchy import apply_h
+        from rotobot_nuke.importer import to_pixel_corners
+        doc = load_json(fixtures_dir / "v3_small.json")
+        frames = [f for f, cf in (doc.camera or {}).items() if cf.H2d is not None]
+        assert frames
+        moved = to_pixel_corners(doc)
+        for f in frames:
+            for x, y in ((0.0, 0.0), (812.25, 77.5), (1919.0, 1079.0)):
+                ax, ay = apply_h(doc.camera[f].H2d, x, y)
+                bx, by = apply_h(moved.camera[f].H2d, x + 0.5, y + 0.5)
+                assert abs(bx - (ax + 0.5)) < 1e-9 and abs(by - (ay + 0.5)) < 1e-9
+
+    def test_a_missing_pelvis_stays_missing(self, fixtures_dir):
+        import dataclasses
+        from rotobot_nuke.importer import to_pixel_corners
+        doc = load_json(fixtures_dir / "v3_small.json")
+        f = next(iter(doc.persons))
+        pid = next(iter(doc.persons[f]))
+        persons = {**doc.persons, f: {**doc.persons[f], pid: dataclasses.replace(
+            doc.persons[f][pid], pelvis_px=(0.0, 0.0))}}
+        moved = to_pixel_corners(dataclasses.replace(doc, persons=persons))
+        assert moved.persons[f][pid].pelvis_px == (0.0, 0.0)

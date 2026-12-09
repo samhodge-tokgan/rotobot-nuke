@@ -1,3 +1,3 @@
 #: THE single source of the package version -- pyproject.toml reads this via
 #: [tool.setuptools.dynamic]. Bump it here and nowhere else.
-__version__ = "0.5.2"
+__version__ = "0.5.3"
