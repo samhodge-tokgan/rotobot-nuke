@@ -77,7 +77,7 @@ def _import_lozenge(
         return
 
     # Import lazily so this module stays importable in CI (no nuke.rotopaint).
-    from .importer import build_roto
+    from .importer import build_roto, shape_frame_range
 
     try:
         node = build_roto(
@@ -95,8 +95,10 @@ def _import_lozenge(
         if undersample_tolerance is not None
         else ""
     )
+    span = shape_frame_range(doc)
+    on_frames = f"on frames {span[0]}-{span[1]} " if span else "(no shapes) "
     nuke.tprint(
-        f"[rotobot-nuke] imported {len(doc.objects)} objects from {path} "
+        f"[rotobot-nuke] imported {len(doc.objects)} objects {on_frames}from {path} "
         f"({node['label'].value().splitlines()[-1]}, curve_type={curve_type}, "
         f"res={doc.resolution}{tol_suffix})"
     )

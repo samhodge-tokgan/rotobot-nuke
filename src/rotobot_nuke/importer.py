@@ -110,13 +110,13 @@ def _build_shape_for_object_legacy(
     Every key lands on ``JSON frame + offset`` (see
     :func:`rotobot_nuke.reader.source_frame_offset`).
     """
+    frames = obj.frames
+    if not frames:
+        return  # nothing to draw; a shape here would have no visibility keys
+
     shape = nuke.rotopaint.Shape(curves, type=curve_type)
     shape.name = f"{obj.key}:Shape"
     part_layer.append(shape)
-
-    frames = obj.frames
-    if not frames:
-        return
 
     first_frame = min(frames.keys())
     first_pts = frames[first_frame].points
@@ -436,6 +436,28 @@ def _set_project_frame_range(doc: LozengeDoc) -> None:
     root["first_frame"].setValue(1 + offset)
 
 
+def shape_frame_range(doc: LozengeDoc) -> Optional[Tuple[int, int]]:
+    """The first and last Nuke frame any object has a shape on, or ``None``
+    when the document has none."""
+    frames = [f for obj in doc.objects.values() for f in obj.frames]
+    if not frames:
+        return None
+    offset = source_frame_offset(doc)
+    return min(frames) + offset, max(frames) + offset
+
+
+def _move_playhead_to_shapes(doc: LozengeDoc) -> None:
+    """Put the playhead on the first frame with shapes, when it is outside them.
+
+    Every shape is keyed hidden before and after its frames, so a shot that
+    starts at 1087, imported with Nuke on frame 1, came in looking switched
+    off. A playhead already on the shot is left where it is.
+    """
+    span = shape_frame_range(doc)
+    if span is not None and not span[0] <= nuke.frame() <= span[1]:
+        nuke.frame(span[0])
+
+
 #: Roto knobs that turn on shape motion blur for every shape, set on every import.
 #: The shapes sit where the part is at mid-exposure on each frame and every knot
 #: is keyed, so Nuke can draw the smear itself; a new Roto node draws none (its
@@ -562,6 +584,8 @@ def build_roto(
             ``frame_start``, sets the project's ``first_frame`` /
             ``last_frame`` to the shot's plate frame numbers. A JSON
             without ``frame_start`` never touches the project range.
+            Also moves the playhead to the first frame with shapes when it
+            is outside them, since the shapes are hidden there.
 
     Frame numbering: JSON frames are 1..N. When the JSON records
     ``frame_start`` (the plate frame number of JSON frame 1), every key
@@ -586,6 +610,7 @@ def build_roto(
     # Before undersampling, so the range always spans the whole shot.
     if set_frame_range:
         _set_project_frame_range(doc)
+        _move_playhead_to_shapes(doc)
 
     if undersample_tolerance is not None and undersample_tolerance > 0:
         doc = undersample_doc(doc, tolerance=float(undersample_tolerance))
@@ -605,8 +630,8 @@ def build_roto(
             mode=mode,
             # "@cp2": control points through the shape + no root offset (2026-10-17); "h2": the
             # hierarchy is built on hierarchy.decompose (2026-10-29); "v2": hidden on frames a
-            # part is missing from (2026-10-30). Older cached curves must not be reused
-            curve_type=curve_type + ("@cp2h2" if mode == "hierarchical" else "@cp2") + "v2",
+            # part is missing from (2026-10-30); "v3": no shape for a part with no frames. Older cached curves must not be reused
+            curve_type=curve_type + ("@cp2h2" if mode == "hierarchical" else "@cp2") + "v3",
             undersample_tolerance=undersample_tolerance,
             # Keys are baked onto plate frame numbers, so a different
             # frame_start must never reuse them.
