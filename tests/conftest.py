@@ -192,7 +192,14 @@ class _Root:
 
 
 # One shared root per test — tests mutate `_log` state via it.
-_fake_state = {"root": _Root()}
+_fake_state = {"root": _Root(), "frame": 1}
+
+
+def _nuke_frame(to=None):
+    """``nuke.frame()``: the current frame, or go to one."""
+    if to is not None:
+        _fake_state["frame"] = to
+    return _fake_state["frame"]
 
 
 def _nuke_root():
@@ -222,6 +229,7 @@ def _install_fake_nuke():
     nuke_mod.rotopaint = nuke_rotopaint_mod
     nuke_mod.nodes = _Nodes()
     nuke_mod.root = _nuke_root
+    nuke_mod.frame = _nuke_frame
 
     def _msg(*_args, **_kw):
         return None
@@ -253,6 +261,7 @@ def fake_nuke():
     nuke_mod = sys.modules["nuke"]
     nuke_mod.nodes = _Nodes()
     _fake_state["root"] = _Root()
+    _fake_state["frame"] = 1
     return nuke_mod
 
 

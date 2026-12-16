@@ -285,3 +285,41 @@ class TestCache:
         node = build_roto(doc, cache_path=str(p))
         assert _marker(node)
         assert _range(fake_nuke) == (1001, 1003)
+
+
+class TestPlayhead:
+    """Shapes are keyed hidden outside the shot, so an import with the
+    playhead elsewhere looked switched off."""
+
+    @pytest.mark.parametrize("mode", ["legacy", "auto"])
+    @pytest.mark.parametrize("start", [1, 1086, 1097])
+    def test_outside_the_shot_goes_to_its_first_frame(self, fake_nuke, start, mode):
+        fake_nuke.frame(start)
+        _, shape = _import(_clip(10, frame_start=1087), mode=mode)
+        assert fake_nuke.frame() == 1087
+        assert _visible(shape)[1087] is True
+
+    @pytest.mark.parametrize("start", [1087, 1090, 1096])
+    def test_on_the_shot_is_left_alone(self, fake_nuke, start):
+        fake_nuke.frame(start)
+        _import(_clip(10, frame_start=1087))
+        assert fake_nuke.frame() == start
+
+    def test_set_frame_range_false_leaves_it_alone(self, fake_nuke):
+        _import(_clip(10, frame_start=1087), set_frame_range=False)
+        assert fake_nuke.frame() == 1
+
+    def test_a_cached_import_moves_it_too(self, fake_nuke, tmp_path, monkeypatch):
+        monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+        path = tmp_path / "shot.json"
+        path.write_text(json.dumps(_clip(10, frame_start=1087)))
+        for _ in range(2):
+            fake_nuke.frame(1)
+            build_roto(load_json(str(path)), cache_path=str(path))
+            assert fake_nuke.frame() == 1087
+
+    def test_a_part_with_no_frames_makes_no_shape(self, fake_nuke):
+        data = _clip(3, frame_start=1087)
+        data["objects"]["p0:leg:R:empty"] = {"frames": {}, "visibility": {}}
+        _import(data)  # unpacks exactly one shape
