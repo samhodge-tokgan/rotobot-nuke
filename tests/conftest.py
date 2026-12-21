@@ -180,6 +180,13 @@ class _Nodes:
         self.created.append(n)
         return n
 
+    def BlackOutside(self, inputs=()):
+        n = _Node(name="BlackOutside")
+        n.inputs = list(inputs)
+        n.Class = "BlackOutside"
+        self.created.append(n)
+        return n
+
 
 class _Root:
     """Backing object returned by ``nuke.root()`` — must share state across calls."""

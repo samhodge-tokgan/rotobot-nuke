@@ -52,3 +52,24 @@ def test_cached_import_turns_it_on_too(fake_nuke, tmp_path, monkeypatch):
     node = build_roto(_doc(), cache_path=str(src))  # second import: curves from the cache
     for name, value in EXPECTED.items():
         assert node[name].value() == value, name
+
+
+def _black_outsides(fake_nuke):
+    import nuke
+    return [n for n in nuke.nodes.created if getattr(n, "Class", None) == "BlackOutside"]
+
+
+@pytest.mark.parametrize("mode", ["legacy", "auto"])
+def test_import_puts_black_outside_after_the_roto(fake_nuke, mode):
+    node = build_roto(_doc(), mode=mode)
+    bo = _black_outsides(fake_nuke)
+    assert len(bo) == 1 and bo[0].inputs == [node]
+
+
+def test_cached_import_adds_black_outside_too(fake_nuke, tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    src = tmp_path / "shot.json"
+    src.write_text("{}")
+    build_roto(_doc(), cache_path=str(src))
+    node = build_roto(_doc(), cache_path=str(src))
+    assert _black_outsides(fake_nuke)[-1].inputs == [node]
