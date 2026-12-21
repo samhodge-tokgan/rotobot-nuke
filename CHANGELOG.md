@@ -16,6 +16,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it alone too.
 - A part with no frames no longer adds an empty shape (flat import).
 - Curves cached by an earlier version are rebuilt.
+- **No streak from a fast-moving shape's blur.** Nuke sizes the Roto node's
+  bounding box from the unblurred shapes, so a shape moving fast across its
+  edge blurs past the box, and Nuke repeats the cut-off edge row out to the
+  frame edge in renders (a strip from a moving head to the top of the frame).
+  Every import now adds a `BlackOutside` node after the Roto; connect
+  downstream nodes to it.
 
 ## [0.5.2] — 2026-11-10
 

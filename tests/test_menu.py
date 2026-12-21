@@ -58,7 +58,8 @@ def _run(fake_nuke, monkeypatch, command, path):
     monkeypatch.setattr(fake_nuke, "getFilename", lambda *a, **k: str(path))
     menu = _import_menu()
     getattr(menu, command)()
-    return fake_nuke.nodes.created[-1]["label"].value().splitlines()[-1]
+    roto = [n for n in fake_nuke.nodes.created if getattr(n, "Class", None) != "BlackOutside"][-1]
+    return roto["label"].value().splitlines()[-1]
 
 
 @pytest.mark.parametrize(

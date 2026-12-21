@@ -484,6 +484,29 @@ def enable_shape_motion_blur(roto) -> None:
             pass
 
 
+def add_black_outside(roto):
+    """Put a ``BlackOutside`` node after ``roto`` and return it (``None`` if it can't be made).
+
+    Nuke works out the Roto node's bounding box from the unblurred shapes, so a
+    shape moving fast across its own edge blurs past the box and the box cuts the
+    blur off part-way up. Outside a node's box Nuke repeats the edge pixels, so a
+    Write to the full format smears that cut row out to the frame edge as a
+    streak (measured in Nuke 16.0v8: a head moving 22 px a frame left a strip of
+    alpha 0.42 from its top to the top of the frame). ``BlackOutside`` gives the
+    box a black border, so nothing repeats. Connect downstream nodes to it, not
+    to the Roto.
+    """
+    try:
+        node = nuke.nodes.BlackOutside(inputs=[roto])
+    except (AttributeError, TypeError, ValueError, RuntimeError):
+        return None
+    try:
+        node.setXYpos(roto.xpos(), roto.ypos() + 60)
+    except (AttributeError, TypeError, ValueError, RuntimeError):
+        pass
+    return node
+
+
 def _label_roto(roto, doc: LozengeDoc, hierarchical: bool = False) -> None:
     """Set the Roto node's label knob."""
     people = sorted({k.split(":")[0] for k in doc.objects.keys()})
@@ -497,6 +520,7 @@ def _label_roto(roto, doc: LozengeDoc, hierarchical: bool = False) -> None:
     )
     # Every build path (legacy, hierarchical, cached) labels the node once.
     enable_shape_motion_blur(roto)
+    add_black_outside(roto)
 
 
 # ---------------------------------------------------------------------------

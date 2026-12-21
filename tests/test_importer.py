@@ -25,7 +25,9 @@ class TestBuildRotoBasics:
     def test_v2_fixture_creates_roto_node(self, fake_nuke, fixtures_dir):
         doc = load_json(fixtures_dir / "v2_small.json")
         node = build_roto(doc)
-        assert fake_nuke.nodes.created == [node]
+        # the Roto, then the BlackOutside after it
+        assert fake_nuke.nodes.created[0] is node and len(fake_nuke.nodes.created) == 2
+        assert fake_nuke.nodes.created[1].inputs == [node]
         assert node.name() == "Tokgan_Roto"
 
     def test_custom_roto_name(self, fake_nuke, fixtures_dir):
