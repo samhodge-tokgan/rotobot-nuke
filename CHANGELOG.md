@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Imported shapes no longer look switched off.** Shapes are hidden outside
+  their shot, so importing a shot that starts at 1087 with Nuke on frame 1
+  showed nothing. The import now moves the playhead to the first frame with
+  shapes when it is outside them, and prints the frame range. A playhead
+  already on the shot isn't moved. `build_roto(set_frame_range=False)` leaves
+  it alone too.
+- A part with no frames no longer adds an empty shape (flat import).
+- Curves cached by an earlier version are rebuilt.
+
 ## [0.5.2] — 2026-11-10
 
 ### Fixed
