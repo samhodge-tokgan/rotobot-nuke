@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.3] — 2026-12-21
+
 ### Fixed
 - **Imported shapes no longer look switched off.** Shapes are hidden outside
   their shot, so importing a shot that starts at 1087 with Nuke on frame 1
