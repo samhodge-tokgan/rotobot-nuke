@@ -78,6 +78,9 @@ class LozengeObject:
     point_count: int
     visibility: dict
     frames: dict
+    # The JSON says ``"key_interpolation": "linear"``: its keys were thinned
+    # against straight in-betweens in plate pixels, so it must be joined that way.
+    linear_keys: bool = False
 
 
 @dataclass(frozen=True)
@@ -285,6 +288,7 @@ def _parse_object(key: str, raw: Mapping[str, Any]) -> LozengeObject:
         point_count=point_count,
         visibility=visibility,
         frames=frames,
+        linear_keys=raw.get("key_interpolation") == "linear",
     )
 
 

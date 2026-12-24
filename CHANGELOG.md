@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **JSONs with thinned keys keep their outlines between keys.** A JSON marked
+  `"key_interpolation": "linear"` was imported with Nuke's smooth in-betweens,
+  which move the outline off the shape between keys. Its keys are now linear.
+  It is always imported flat, because its in-betweens are straight on the
+  plate, not inside moving camera / pelvis / bone layers. Curves cached for
+  such a file by an earlier version are rebuilt. Other JSONs import as before.
+
 ## [0.5.3] — 2026-12-21
 
 ### Fixed

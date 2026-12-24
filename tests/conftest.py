@@ -20,12 +20,32 @@ import pytest
 # Fake Nuke classes
 
 
+class _AnimCurve:
+    """Nuke 16.0v8's ``AnimCurve``: keys by index, and no ``getKeys()``.
+    A new key is smooth (256)."""
+
+    def __init__(self) -> None:
+        self.keys_: list = []
+
+    def getNumberOfKeys(self):
+        return len(self.keys_)
+
+    def getKey(self, i):
+        return self.keys_[i]
+
+
 class _KnobAnim:
     def __init__(self) -> None:
         self.keys: List[Tuple[float, Tuple[float, float]]] = []
+        self.curves = (_AnimCurve(), _AnimCurve())
 
     def addPositionKey(self, frame, value):
         self.keys.append((frame, tuple(value)))
+        for curve in self.curves:
+            curve.keys_.append(types.SimpleNamespace(interpolationType=256))
+
+    def getPositionAnimCurve(self, dim):
+        return self.curves[dim]
 
 
 class _KnobFloat:
