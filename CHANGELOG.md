@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.4] — 2026-12-24
+
 ### Fixed
 - **JSONs with thinned keys keep their outlines between keys.** A JSON marked
   `"key_interpolation": "linear"` was imported with Nuke's smooth in-betweens,
