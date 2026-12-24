@@ -97,6 +97,26 @@ def _key_visibility(shape, obj: LozengeObject, offset: int) -> None:
         shape.setVisible(frame + offset, False if vis is None else bool(vis))
 
 
+#: ``AnimCurveKey.interpolationType`` is a set of flags: 256 is what a new key
+#: has (smooth), and 2 makes it linear. Measured in Nuke 16.0v8 (2026-12-24):
+#: 258 joins keys with straight lines and survives a save. The value *named*
+#: ``_curvelib.InterpolationType.eLinearInterpolationType`` (1) holds the key.
+LINEAR_KEY = 256 | 2
+
+
+def _set_linear_keys(shape, curve_type: str) -> None:
+    """Straight in-betweens on every point of ``shape``."""
+    for cp in shape:
+        attrs = [cp.center]
+        if curve_type != "bspline":
+            attrs += [cp.leftTangent, cp.rightTangent]
+        for attr in attrs:
+            for dim in (0, 1):
+                curve = attr.getPositionAnimCurve(dim)
+                for i in range(curve.getNumberOfKeys()):
+                    curve.getKey(i).interpolationType = LINEAR_KEY
+
+
 def _build_shape_for_object_legacy(
     obj: LozengeObject,
     curves,
@@ -104,15 +124,16 @@ def _build_shape_for_object_legacy(
     H: int,
     curve_type: str,
     offset: int = 0,
-) -> None:
-    """Build one Roto Shape for ``obj`` under ``part_layer`` (legacy mode).
+):
+    """Build one Roto Shape for ``obj`` under ``part_layer`` (legacy mode) and
+    return it (``None`` for a part with no frames).
 
     Every key lands on ``JSON frame + offset`` (see
     :func:`rotobot_nuke.reader.source_frame_offset`).
     """
     frames = obj.frames
     if not frames:
-        return  # nothing to draw; a shape here would have no visibility keys
+        return None  # nothing to draw; a shape here would have no visibility keys
 
     shape = nuke.rotopaint.Shape(curves, type=curve_type)
     shape.name = f"{obj.key}:Shape"
@@ -145,10 +166,13 @@ def _build_shape_for_object_legacy(
                 ry = H - p.right_y
                 cp.leftTangent.addPositionKey(key, (lx - x, ly - y))
                 cp.rightTangent.addPositionKey(key, (rx - x, ry - y))
+    return shape
 
 
 def _build_roto_legacy(doc: LozengeDoc, roto_name: str, curve_type: str):
-    """PR #1 flat-hierarchy build path."""
+    """PR #1 flat-hierarchy build path. Returns the Roto, and the error if
+    this Nuke would not set the linear in-betweens the JSON asks for."""
+    linear_error: Optional[Exception] = None
     _, H = doc.resolution
     offset = source_frame_offset(doc)
 
@@ -191,12 +215,17 @@ def _build_roto_legacy(doc: LozengeDoc, roto_name: str, curve_type: str):
                 side_layer, curves, f"{person}_{part}"
             )
 
-        _build_shape_for_object_legacy(
+        shape = _build_shape_for_object_legacy(
             obj, curves, part_layer, H, curve_type, offset
         )
+        if obj.linear_keys and shape is not None:
+            try:
+                _set_linear_keys(shape, curve_type)
+            except Exception as exc:  # keep the import; build_roto reports it
+                linear_error = exc
 
     _label_roto(roto, doc)
-    return roto
+    return roto, linear_error
 
 
 # ---------------------------------------------------------------------------
@@ -595,7 +624,9 @@ def build_roto(
             data, legacy otherwise -- what the menu uses). A hierarchy
             that does not recompose the JSON to within
             :data:`rotobot_nuke.hierarchy.ROUND_TRIP_TOLERANCE_PX` falls
-            back to legacy, with a message.
+            back to legacy, with a message. So does a JSON with thinned
+            keys (``"key_interpolation": "linear"``): its in-betweens are
+            straight on the plate, not inside moving layers.
         cache_path: optional path to the source JSON. When supplied, the
             built roto's ``curves`` knob text is cached under
             ``~/.cache/rotobot_nuke/`` on first import, and subsequent
@@ -630,6 +661,15 @@ def build_roto(
         )
     if mode == "auto":
         mode = "hierarchical" if (doc.camera or doc.persons) else "legacy"
+    linear_keys = any(obj.linear_keys for obj in doc.objects.values())
+    if linear_keys and mode == "hierarchical":
+        # Straight in-betweens inside layers that move on every frame are not
+        # the straight in-betweens on the plate the keys were thinned against.
+        nuke.tprint(
+            "[rotobot-nuke] this JSON has thinned keys with linear in-betweens; "
+            "importing flat (legacy) so they stay on the plate positions"
+        )
+        mode = "legacy"
 
     # Before undersampling, so the range always spans the whole shot.
     if set_frame_range:
@@ -655,7 +695,9 @@ def build_roto(
             # "@cp2": control points through the shape + no root offset (2026-10-17); "h2": the
             # hierarchy is built on hierarchy.decompose (2026-10-29); "v2": hidden on frames a
             # part is missing from (2026-10-30); "v3": no shape for a part with no frames. Older cached curves must not be reused
-            curve_type=curve_type + ("@cp2h2" if mode == "hierarchical" else "@cp2") + "v3",
+            curve_type=curve_type + ("@cp2h2" if mode == "hierarchical" else "@cp2") + "v3"
+            # Earlier versions cached these with smooth in-betweens.
+            + ("+linear" if linear_keys else ""),
             undersample_tolerance=undersample_tolerance,
             # Keys are baked onto plate frame numbers, so a different
             # frame_start must never reuse them.
@@ -687,9 +729,15 @@ def build_roto(
     else:
         if curve_type == "bspline":
             doc = bspline_control_doc(doc)
-        roto = _build_roto_legacy(
+        roto, linear_error = _build_roto_legacy(
             doc, roto_name=roto_name, curve_type=curve_type
         )
+        if linear_error is not None:
+            nuke.tprint(
+                "[rotobot-nuke] WARNING: this JSON needs linear in-betweens, but this "
+                f"Nuke would not set them ({linear_error}). Outlines will drift between keys."
+            )
+            cache_key = None  # another Nuke version may be able to
 
     if cache_key is not None:
         from . import cache as _cache
