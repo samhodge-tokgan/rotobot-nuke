@@ -18,7 +18,7 @@ import pytest
 
 from rotobot_nuke import load_json
 from rotobot_nuke.hierarchy import ROUND_TRIP_TOLERANCE_PX
-from rotobot_nuke.importer import _conjugate_h2d_yflip, build_roto
+from rotobot_nuke.importer import _conjugate_h2d_yflip, build_roto, to_nuke
 
 
 IDENTITY_H2D = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
@@ -46,8 +46,8 @@ class TestYFlip:
         yup = _conjugate_h2d_yflip(H2d, H=1080)
         for x, y in ((0.0, 0.0), (500.0, 400.0), (1919.0, 1079.0)):
             dx, dy = _apply(H2d, x, y)
-            ux, uy = _apply(yup, x, 1080 - y)
-            assert (ux, uy) == pytest.approx((dx, 1080 - dy))
+            ux, uy = _apply(yup, *to_nuke(x, y, 1080))
+            assert (ux, uy) == pytest.approx(to_nuke(dx, dy, 1080))
 
 
 # ---------------------------------------------------------------------------
@@ -202,7 +202,7 @@ def _parts(node):
 
 def _assert_recomposes(doc, node, curve_type):
     """Every on-curve point (and Bezier handle) Nuke would draw lands on the
-    JSON's plate position, Y-flipped. Nuke evaluates the curve in the
+    JSON's plate position, in Nuke's frame (Y up, pixel corners). Nuke evaluates the curve in the
     layer's space and maps it through the cascade."""
     H = doc.resolution[1]
     worst = 0.0
@@ -230,7 +230,8 @@ def _assert_recomposes(doc, node, curve_type):
                     ]
                 for (lx, ly), (jx, jy) in targets:
                     gx, gy = _compose(camera, pelvis, part, frame, lx, ly)
-                    worst = max(worst, math.hypot(gx - jx, gy - (H - jy)))
+                    nx, ny = to_nuke(jx, jy, H)
+                    worst = max(worst, math.hypot(gx - nx, gy - ny))
                     checked += 1
     assert checked
     assert worst < ROUND_TRIP_TOLERANCE_PX, worst
