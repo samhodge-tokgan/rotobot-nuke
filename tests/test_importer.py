@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from rotobot_nuke import load_json
-from rotobot_nuke.importer import build_roto
+from rotobot_nuke.importer import build_roto, to_nuke
 
 
 def _layer_names(parent):
@@ -120,7 +120,8 @@ class TestControlPointsAndKeyframes:
         self, fake_nuke, fixtures_dir
     ):
         """Y should flip against doc.resolution[1] (1080), not Nuke project
-        format. First point in v2_small is (100, 200) → (100, 880)."""
+        format, and pixel centres land on Nuke's pixel corners.
+        First point in v2_small is (100, 200) → (100.5, 879.5)."""
         # Bezier mode writes the points as given (bspline mode writes control points -- see below).
         doc = load_json(fixtures_dir / "v2_small.json")
         build_roto(doc, curve_type="bezier")
@@ -129,8 +130,13 @@ class TestControlPointsAndKeyframes:
         assert H == 1080
 
         first = shape.points[0]
-        assert first.initial == (100.0, H - 200.0)
-        assert first.initial == (100.0, 880.0)
+        assert first.initial == (100.5, H - 200.5)
+        assert first.initial == (100.5, 879.5)
+        assert to_nuke(0, 0, H) == (0.5, 1079.5)
+        # handles are relative to the knot: the half pixel cancels
+        p = next(iter(doc.objects.values())).frames[1].points[0]
+        key, (dx, dy) = shape.points[0].leftTangent.keys[0]
+        assert (dx, dy) == pytest.approx((p.left_x - p.x, p.y - p.left_y))
 
     def test_y_flip_uses_override_resolution_when_supplied(
         self, fake_nuke, fixtures_dir
@@ -138,8 +144,8 @@ class TestControlPointsAndKeyframes:
         doc = load_json(fixtures_dir / "v2_small.json", resolution=(1920, 2160))
         build_roto(doc, curve_type="bezier")
         shape = next(_collect_shapes(fake_nuke.nodes.created[0]["curves"].rootLayer))
-        # First point y=200 → 2160-200=1960 (not 1080-200=880)
-        assert shape.points[0].initial == (100.0, 1960.0)
+        # First point y=200 → 2160-200.5=1959.5 (not 1080-200.5=879.5)
+        assert shape.points[0].initial == (100.5, 1959.5)
 
     def test_bspline_mode_curve_passes_through_the_points(self, fake_nuke, fixtures_dir):
         """Nuke's bspline is a closed uniform cubic B-spline: the curve at control point i is
@@ -156,7 +162,7 @@ class TestControlPointsAndKeyframes:
         for i, p in enumerate(first.points):
             cx = (C[i - 1][0] + 4 * C[i][0] + C[(i + 1) % n][0]) / 6
             cy = (C[i - 1][1] + 4 * C[i][1] + C[(i + 1) % n][1]) / 6
-            assert abs(cx - p.x) < 1e-6 and abs(cy - (H - p.y)) < 1e-6
+            assert abs(cx - (p.x + 0.5)) < 1e-6 and abs(cy - (H - p.y - 0.5)) < 1e-6
 
     def test_no_root_offset_is_keyed(self, fake_nuke, fixtures_dir):
         """A (+1, -1) px root translation put every shape ~1.4 px off the matte."""

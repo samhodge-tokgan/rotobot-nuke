@@ -117,6 +117,19 @@ def _set_linear_keys(shape, curve_type: str) -> None:
                     curve.getKey(i).interpolationType = LINEAR_KEY
 
 
+#: The JSON names pixel *centres*: pixel ``i`` is centred on ``x = i``, Y down.
+#: Nuke's Roto space is Y up with pixel *corners* on integers: pixel ``i`` spans
+#: ``[i, i + 1]``. Measured through Nuke 16.0v8's own alpha renders
+#: (2026-12-09): without the half pixel every shape drew 0.5 px left of and
+#: 0.5 px above the matte it was fitted to; with it, within 0.003 px.
+PIXEL_CENTRE = 0.5
+
+
+def to_nuke(x: float, y: float, H: int) -> Tuple[float, float]:
+    """JSON pixel ``(x, y)`` -> Nuke Roto ``(x + 0.5, H - y - 0.5)``."""
+    return x + PIXEL_CENTRE, H - y - PIXEL_CENTRE
+
+
 def _build_shape_for_object_legacy(
     obj: LozengeObject,
     curves,
@@ -143,9 +156,7 @@ def _build_shape_for_object_legacy(
     first_pts = frames[first_frame].points
 
     for p in first_pts:
-        x = p.x
-        y = H - p.y
-        cp = nuke.rotopaint.AnimControlPoint(x, y)
+        cp = nuke.rotopaint.AnimControlPoint(*to_nuke(p.x, p.y, H))
         shape.append(cp)
 
     _key_visibility(shape, obj, offset)
@@ -156,14 +167,11 @@ def _build_shape_for_object_legacy(
         key = frame + offset
 
         for cp, p in zip(shape, pts):
-            x = p.x
-            y = H - p.y
+            x, y = to_nuke(p.x, p.y, H)
             cp.center.addPositionKey(key, (x, y))
             if not use_bspline:
-                lx = p.left_x
-                ly = H - p.left_y
-                rx = p.right_x
-                ry = H - p.right_y
+                lx, ly = to_nuke(p.left_x, p.left_y, H)
+                rx, ry = to_nuke(p.right_x, p.right_y, H)
                 cp.leftTangent.addPositionKey(key, (lx - x, ly - y))
                 cp.rightTangent.addPositionKey(key, (rx - x, ry - y))
     return shape
@@ -180,9 +188,9 @@ def _build_roto_legacy(doc: LozengeDoc, roto_name: str, curve_type: str):
     curves = roto["curves"]
     root = curves.rootLayer
 
-    # No root offset: a historical (+1, -1) px translation was keyed here. Measured through Nuke 16's own
-    # evaluation against the source matte (Rotobot-Next, 5362065, 2026-10-17) it put every shape ~1.4 px
-    # off. The JSON is in plate pixels already.
+    # No root offset: to_nuke() moves the JSON's pixel centres onto Nuke's pixel
+    # corners. The (+1, -1) px translation once keyed here was that correction
+    # doubled.
 
     for obj_name, obj in doc.objects.items():
         person, region, side, part = _parse_object_name(obj_name)
@@ -233,23 +241,16 @@ def _build_roto_legacy(doc: LozengeDoc, roto_name: str, curve_type: str):
 # docs/design/hierarchical-import.md).
 
 def _conjugate_h2d_yflip(H2d: Tuple[float, ...], H: int) -> Tuple[float, ...]:
-    """Conjugate a Y-down plate-space homography by the Y-flip so the
-    resulting matrix, applied in Nuke's Y-up frame, has the same visual
-    effect. Returns a 9-tuple (row-major).
+    """Conjugate a plate-space homography (Y down, pixel centres on integers)
+    by the map into Nuke's frame (Y up, pixel corners), so the resulting
+    matrix has the same visual effect there. Returns a 9-tuple (row-major).
 
-    Y-flip ``F`` as an affine 3x3: ``[[1,0,0], [0,-1,H], [0,0,1]]``.
-    F is self-inverse. ``H2d_yup = F * H2d * F``.
+    ``F`` is :func:`to_nuke` as an affine 3x3, ``H2d_nuke = F * H2d * F^-1``.
     """
     a, b, tx, c, d, ty, p, q, r = H2d
-    # Row-by-row of F @ H2d @ F:
-    #   F @ H2d yields rows [[a, b, tx], [-c + p*H, -d + q*H, -ty + r*H],
-    #                         [p, q, r]]
-    # (F @ H2d) @ F yields:
-    #   row 0: [a,                -b,              a*0 - b*(-H) + tx] = [a, -b, b*H + tx]
-    # Working it out term by term is error-prone. Use direct matmul:
-    F = ((1.0, 0.0, 0.0),
-         (0.0, -1.0, float(H)),
-         (0.0, 0.0, 1.0))
+    k = PIXEL_CENTRE
+    F = ((1.0, 0.0, k), (0.0, -1.0, H - k), (0.0, 0.0, 1.0))
+    F_inv = ((1.0, 0.0, -k), (0.0, -1.0, H - k), (0.0, 0.0, 1.0))
     M = ((a, b, tx), (c, d, ty), (p, q, r))
 
     def _mm(X, Y):
@@ -259,7 +260,7 @@ def _conjugate_h2d_yflip(H2d: Tuple[float, ...], H: int) -> Tuple[float, ...]:
         )
 
     FM = _mm(F, M)
-    FMF = _mm(FM, F)
+    FMF = _mm(FM, F_inv)
     return (FMF[0][0], FMF[0][1], FMF[0][2],
             FMF[1][0], FMF[1][1], FMF[1][2],
             FMF[2][0], FMF[2][1], FMF[2][2])
@@ -338,8 +339,8 @@ def _build_roto_hierarchical(
 
     ``decompose`` holds missing camera / pelvis / bone frames rather than
     dropping to identity, so composed plate positions never jump. Its
-    hierarchy is Y-down; Nuke is Y-up. With ``F(x, y) = (x, H - y)`` and
-    ``S = diag(1, -1)``: T1 becomes ``F·H2d·F``, T2 ``F(pelvis)``, T3
+    hierarchy is Y-down; Nuke is Y-up. With ``F`` = :func:`to_nuke` and
+    ``S = diag(1, -1)``: T1 becomes ``F·H2d·F^-1``, T2 ``F(pelvis)``, T3
     translates by ``S·t`` and rotates by ``-angle``, and a local knot ``l``
     becomes ``S·l``.
 
@@ -380,7 +381,7 @@ def _build_roto_hierarchical(
         pelvis_layer_by_pid[pid] = pelvis_layer
         for frame in hier.frames:
             px, py = hier.pelvis[pid][frame]
-            _set_layer_affine(pelvis_layer, frame + offset, px, H - py)
+            _set_layer_affine(pelvis_layer, frame + offset, *to_nuke(px, py, H))
 
     use_bspline = curve_type == "bspline"
     for obj_name, obj in doc.objects.items():

@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.5] — 2026-12-30
+
+### Fixed
+- **Shapes sit exactly on the matte.** Every imported shape drew half a pixel
+  left of and half a pixel above the matte it was fitted to. The JSON counts
+  from pixel centres and Nuke's Roto from pixel corners; flat and hierarchical
+  imports, B-spline and Bezier, now allow for that. To correct an earlier
+  import without re-importing, key the Roto root layer's translate at
+  (0.5, -0.5).
+- Curves cached by an earlier version are rebuilt.
+
 ## [0.5.4] — 2026-12-24
 
 ### Fixed
